@@ -48,30 +48,6 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
 
-  timescaledb:
-    image: timescale/timescaledb:latest-pg15
-    container_name: krpc_timescaledb
-    environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: adminpassword
-      POSTGRES_DB: orbital_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-
-  storage:
-    build:
-      context: ./storage
-    container_name: krpc_storage
-    depends_on:
-      - kafka
-      - timescaledb
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
-      # URL de conexión: postgresql://usuario:contraseña@host:puerto/base_de_datos
-      DATABASE_URL: "postgresql://admin:adminpassword@timescaledb:5432/orbital_db"
-
   lakehouse_exporter:
     build:
       context: ./lakehouse_exporter
@@ -89,5 +65,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  pgdata:
   lakehouse_spool:

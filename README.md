@@ -3,16 +3,16 @@
 ![Architecture](https://img.shields.io/badge/Architecture-Lambda%20%2B%20Medallion-2563eb?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.11-3776ab?style=flat-square&logo=python&logoColor=white)
 ![Kafka](https://img.shields.io/badge/Apache%20Kafka-KRaft-231f20?style=flat-square&logo=apachekafka&logoColor=white)
-![TimescaleDB](https://img.shields.io/badge/TimescaleDB-PostgreSQL%2015-fdb515?style=flat-square&logo=postgresql&logoColor=black)
+![Parquet](https://img.shields.io/badge/Apache%20Parquet-PyArrow-009688?style=flat-square)
 ![Databricks](https://img.shields.io/badge/Databricks-Serverless%20%2B%20Delta%20Lake-ff3621?style=flat-square&logo=databricks&logoColor=white)
 ![MLflow](https://img.shields.io/badge/MLflow-Unity%20Catalog-0194e2?style=flat-square&logo=mlflow&logoColor=white)
 
 Plataforma modular de telemetría aeroespacial, analítica multivuelo y MLOps desarrollada para **AIOps Orbital** (TFG — Doble Grado en Matemáticas e Ingeniería del Software).
 
-El sistema implementa una **arquitectura Lambda** que desacopla de forma estricta dos planos de ejecución:
+El sistema implementa una **arquitectura Lambda** con **fuente única de verdad histórica** que desacopla de forma estricta dos planos de ejecución:
 
-1. **Capa de velocidad local (Docker Compose — 100 % offline):** captura telemetría de vuelo desde **Kerbal Space Program (`kRPC`)** o desde un generador físico sintético (`MockSource`), valida contratos estrictos con **Pydantic**, calcula magnitudes aeroespaciales derivadas en tiempo real y persiste series temporales en **TimescaleDB** sobre **Apache Kafka (KRaft)**. Ningún fallo de red o indisponibilidad en la nube afecta a esta capa.
-2. **Capa analítica Lakehouse y MLOps (Databricks Serverless + Unity Catalog):** un puente desacoplado (`lakehouse_exporter`) serializa micro-lotes en **Apache Parquet** y los sube a un **Unity Catalog Volume** con degradación controlada a *spool* local y *backoff* exponencial. Sobre esos lotes se ejecuta un pipeline **Medallion** en **Delta Lake** (**Bronze → Silver → Gold**) y entrenamiento reproducible con **MLflow**.
+1. **Capa de velocidad local (Docker Compose — 100 % offline):** captura telemetría de vuelo desde **Kerbal Space Program (`kRPC`)** o desde un generador físico sintético (`MockSource`), valida contratos estrictos con **Pydantic**, calcula magnitudes aeroespaciales derivadas en tiempo real y publica eventos enriquecidos sobre **Apache Kafka (KRaft)**. Ningún fallo de red o indisponibilidad en la nube afecta a esta capa.
+2. **Capa analítica Lakehouse y MLOps (Databricks Serverless + Unity Catalog):** un puente desacoplado (`lakehouse_exporter`) consume desde Kafka, serializa micro-lotes en **Apache Parquet** y los sube a un **Unity Catalog Volume** con degradación controlada a *spool* local y *backoff* exponencial. Sobre esos lotes se ejecuta un pipeline **Medallion** en **Delta Lake** (**Bronze → Silver → Gold**) que actúa como único repositorio histórico multivuelo sin duplicación de bases de datos, alimentando el entrenamiento reproducible y el registro de modelos en **MLflow**.
 
 ---
 
@@ -20,14 +20,14 @@ El sistema implementa una **arquitectura Lambda** que desacopla de forma estrict
 
 ```mermaid
 flowchart LR
-    subgraph INGESTA["1. Origen e ingesta local"]
+    subgraph SPEED["1. Capa de velocidad — Local Docker Compose (100% offline)"]
         direction TB
         KSP["KSP + kRPC"]
         MOCK["MockSource (ECI)"]
         ING["ingestion (10 Hz)"]
-        T_RAW[("Kafka: telemetria.raw")]
+        T_RAW[("Kafka KRaft: telemetria.raw")]
         ETL["etl (fisica derivada)"]
-        T_PROC[("Kafka: telemetria.procesada")]
+        T_PROC[("Kafka KRaft: telemetria.procesada")]
 
         KSP --> ING
         MOCK --> ING
@@ -36,14 +36,7 @@ flowchart LR
         ETL --> T_PROC
     end
 
-    subgraph VELOCIDAD["2A. Capa de velocidad — Local Docker (offline)"]
-        direction LR
-        STOR["storage (SQLModel)"]
-        TSDB[("TimescaleDB: telemetry_history")]
-        STOR --> TSDB
-    end
-
-    subgraph OPERACION["2B. Operacion AIOps (vision TFG)"]
+    subgraph OPERACION["2A. Operacion AIOps en tiempo real (vision TFG)"]
         direction LR
         INF["Inferencia y prediccion conforme"]
         AGENT["Agente RCLP y verificador"]
@@ -52,14 +45,14 @@ flowchart LR
         AGENT -.-> UI
     end
 
-    subgraph PUENTE["3. Puente local a nube"]
+    subgraph PUENTE["2B. Puente local a nube (tolerante a fallos)"]
         direction TB
         EXP["lakehouse_exporter (Parquet / PyArrow)"]
         SPOOL[("Spool local (backoff exponencial)")]
         EXP <--> SPOOL
     end
 
-    subgraph DATABRICKS["4. Databricks Serverless — Unity Catalog y Medallion (Delta Lake)"]
+    subgraph DATABRICKS["3. Databricks Serverless — Unity Catalog y Medallion (fuente unica historica)"]
         direction LR
         VOL[("UC Volumes: raw_telemetry y checkpoints")]
         BRONZE["Bronze: bronze_telemetry (Auto Loader)"]
@@ -75,7 +68,6 @@ flowchart LR
         MLOPS --> PRED
     end
 
-    T_PROC --> STOR
     T_PROC -.-> INF
     T_PROC --> EXP
     EXP -->|"databricks-sdk"| VOL
@@ -89,7 +81,7 @@ flowchart LR
     classDef ml fill:#dcfce7,stroke:#15803d,color:#0f172a
     classDef ops fill:#f3e8ff,stroke:#7e22ce,color:#0f172a
 
-    class KSP,MOCK,ING,T_RAW,ETL,T_PROC,STOR,TSDB local
+    class KSP,MOCK,ING,T_RAW,ETL,T_PROC local
     class EXP,SPOOL bridge
     class VOL,MLOPS ml
     class BRONZE bronze
@@ -154,7 +146,6 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | `ingestion/` | Velocidad (local) | Extrae telemetría a 10 Hz desde `KRPCSource` o `MockSource` (ascenso + propagación kepleriana 3D en marco ECI). | `RawTelemetryEvent` → topic `telemetria.raw` |
 | `etl/` | Velocidad (local) | Valida contratos y calcula velocidad vertical por proyección ECI, aceleración vertical, caudal másico (controlando cambios de etapa), $\Delta v$ de Tsiolkovsky, TWR local, energía orbital Vis-Viva y estrés térmico. | `ProcessedTelemetryEvent` → topic `telemetria.procesada` |
-| `storage/` | Velocidad (local) | Consume `telemetria.procesada` en lotes (`BATCH_SIZE = 50`) y persiste series temporales locales. | `TelemetryRecord` → TimescaleDB `telemetry_history` |
 | `lakehouse_exporter/` | Puente local → nube | Consumidor independiente (`lakehouse_exporter_group`), segmentación automática de `mission_id`, serialización con esquema explícito `pyarrow.Schema`, *spool* offline y subida con *backoff* exponencial vía `databricks-sdk`. | Ficheros `.parquet` → Unity Catalog Volume `raw_telemetry` |
 | `databricks/` | Analítica y MLOps (nube) | Pipeline Medallion en Delta Lake (`bronze/`, `silver/`, `gold/`), entrenamiento reproducible con MLflow (`mlops/`) y punto de entrada unificado para Serverless (`runner.py`). | Tablas Delta en Unity Catalog + modelo `orbital_anomaly_detector` |
 
@@ -164,10 +155,9 @@ flowchart TB
 
 ```text
 .
-├── docker-compose.yml             # Orquestación local (Kafka KRaft, Kafdrop, TimescaleDB y servicios)
+├── docker-compose.yml             # Orquestación local (Kafka KRaft, Kafdrop, ingestion, etl y exporter)
 ├── ingestion/                     # Productor de telemetría cruda (kRPC y MockSource)
 ├── etl/                           # Procesamiento físico derivado en tiempo real
-├── storage/                       # Persistencia transaccional en TimescaleDB
 ├── lakehouse_exporter/            # Puente desacoplado Kafka -> Parquet -> Unity Catalog Volume
 ├── databricks/
 │   ├── runner.py                  # Despachador unificado para tareas Databricks Serverless
@@ -206,8 +196,8 @@ docker compose up -d --build
 ```
 
 Servicios locales disponibles:
+- **Apache Kafka (KRaft):** `localhost:9092` (`telemetria.raw` y `telemetria.procesada`)
 - **Kafdrop (inspección de topics Kafka):** `http://localhost:9000`
-- **TimescaleDB:** `localhost:5432` (base de datos `orbital_db`, hypertable `telemetry_history`)
 
 Para detener la generación local al terminar una sesión de pruebas:
 
@@ -230,7 +220,7 @@ Para inspeccionar datos en **Catalog Explorer (`Sample Data`)**, utiliza un **Se
 
 ## Verificación y pruebas
 
-- **Contratos y física:** modelos Pydantic (`RawTelemetryEvent`, `ProcessedTelemetryEvent`), SQLModel (`TelemetryRecord`) y esquema explícito PyArrow validados antes de emitir o persistir.
+- **Contratos y física:** modelos Pydantic (`RawTelemetryEvent`, `ProcessedTelemetryEvent`) y esquema explícito PyArrow validados antes de emitir o serializar.
 - **Pruebas automatizadas:**
 
 ```bash
