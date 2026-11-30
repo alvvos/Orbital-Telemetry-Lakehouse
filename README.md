@@ -1,4 +1,4 @@
-# AIOps Orbital — Orbital Telemetry Lakehouse
+# AIOps Orbital Telemetry Lakehouse
 
 ![Architecture](https://img.shields.io/badge/Architecture-Lambda%20%2B%20Medallion-2563eb?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.11-3776ab?style=flat-square&logo=python&logoColor=white)
