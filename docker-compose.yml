@@ -72,5 +72,22 @@ services:
       # URL de conexión: postgresql://usuario:contraseña@host:puerto/base_de_datos
       DATABASE_URL: "postgresql://admin:adminpassword@timescaledb:5432/orbital_db"
 
+  lakehouse_exporter:
+    build:
+      context: ./lakehouse_exporter
+    container_name: krpc_lakehouse_exporter
+    depends_on:
+      - kafka
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      EXPORTER_LOCAL_SPOOL_DIR: "/tmp/lakehouse_spool"
+    volumes:
+      - lakehouse_spool:/tmp/lakehouse_spool
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  lakehouse_spool:
