@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Centro de control orbital</h1>
+    <p class="page-subtitle">Supervisión en tiempo real sobre <span class="mono">{{ live_snapshot.topic }}</span>, administración histórica y estado del Model Registry.</p>
+  </div>
+  <div class="btn-row">
+    <a class="btn" href="/flights/live">Abrir cabina 3D en vivo</a>
+    <a class="btn btn-secondary" href="/history">Administrar histórico</a>
+    <a class="btn btn-secondary" href="/models">Inspeccionar modelos</a>
+  </div>
+</div>
+
+<section class="grid-4">
+  <div class="card kpi-card">
+    <div class="kpi-label">Estado de Kafka</div>
+    <div class="kpi-value">
+      {% if live_snapshot.kafka_connected %}
+        <span class="badge badge-success">En línea</span>
+      {% else %}
+        <span class="badge badge-warning">Reconectando</span>
+      {% endif %}
+    </div>
+    <div class="kpi-meta">{{ live_snapshot.kafka_status_message }}</div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">Vuelo activo</div>
+    <div class="kpi-value">
+      {% if control_status.active_flight %}
+        <span class="badge badge-info">{{ control_status.active_flight.status | fmt_status }}</span>
+      {% else %}
+        <span class="badge badge-muted">En espera</span>
+      {% endif %}
+    </div>
+    <div class="kpi-meta">
+      {% if control_status.active_flight %}
+        {{ control_status.active_flight.name }} (<span class="mono">{{ control_status.active_mission_id }}</span>)
+      {% else %}
+        Sin sesión activa en este momento
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">Histórico administrado</div>
+    <div class="kpi-value">{{ counts.total_flights }} vuelos</div>
+    <div class="kpi-meta">{{ counts.orbital_flights }} orbitales · {{ counts.total_anomalies }} alertas · {{ counts.total_samples }} muestras</div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">Model Registry (Unity Catalog / MLflow)</div>
+    <div class="kpi-value">
+      {% if model_snapshot.connected %}
+        <span class="badge badge-success">{{ model_snapshot.versions | length }} versiones</span>
+      {% else %}
+        <span class="badge badge-warning">Sin conexión</span>
+      {% endif %}
+    </div>
+    <div class="kpi-meta mono">{{ model_snapshot.registered_model_name }}</div>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>
+      <span>Inicio rápido de vuelo</span>
+      {% if control_status.active_flight %}
+        <span class="badge badge-info">Activo: {{ control_status.active_source_mode | fmt_mode }}</span>
+      {% endif %}
+    </h2>
+    <form method="post" action="/flights/start">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="dash-name">Nombre de la misión</label>
+          <input id="dash-name" type="text" name="name" value="Ascenso Kerbin LEO" required minlength="3" maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label for="dash-mode">Modo de ejecución</label>
+          <select id="dash-mode" name="source_mode">
+            {% if control_status.ingestion_http_available %}
+              <option value="INGESTION_ENGINE">Motor de ingesta (iniciar contenedor ingestion vía HTTP)</option>
+            {% endif %}
+            <option value="SIMULATED_ASCENT">Simulador físico nominal (telemetria.raw → etl)</option>
+            <option value="SIMULATED_ANOMALY">Simulador con inyección de anomalía</option>
+            <option value="KAFKA_OBSERVE">Observar flujo externo Kafka / KSP</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="dash-inc">Inclinación (°)</label>
+          <input id="dash-inc" type="number" name="inclination_deg" value="28.5" step="0.5" min="0" max="90" />
+        </div>
+        <div class="form-group">
+          <label for="dash-alt">Altitud objetivo (km)</label>
+          <input id="dash-alt" type="number" name="target_altitude_km" value="100" step="5" min="75" max="500" />
+        </div>
+      </div>
+      <input type="hidden" name="frequency_hz" value="10" />
+      <input type="hidden" name="notes" value="Lanzado desde el panel de resumen." />
+      <div class="btn-row">
+        <button class="btn btn-success" type="submit">Iniciar vuelo nuevo</button>
+        <a class="btn btn-secondary" href="/flights/live">Ir al visor 3D</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Último modelo registrado</span>
+      <a class="btn btn-sm btn-secondary" href="/models">Ver detalle</a>
+    </h2>
+    <p class="page-subtitle">{{ model_snapshot.mode_label }}</p>
+    {% if model_snapshot.latest_run %}
+      <div class="telemetry-mini-grid mt-sm">
+        <div class="telemetry-cell">
+          <div class="label">Ejecución MLflow</div>
+          <div class="val">{{ model_snapshot.latest_run.run_id[:10] }}…</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="label">Delta Gold</div>
+          <div class="val">v{{ model_snapshot.latest_run.params.get('gold_delta_version', '-') }}</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="label">Tasa de anomalías (test)</div>
+          <div class="val">{{ "%.2f%%"|format((model_snapshot.latest_run.metrics.get('test_anomaly_rate', 0.0)) * 100.0) }}</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="label">Puntuación test p50</div>
+          <div class="val">{{ "%.4f"|format(model_snapshot.latest_run.metrics.get('test_score_p50', 0.0)) }}</div>
+        </div>
+      </div>
+    {% else %}
+      <div class="alert alert-warning mt-sm mb-0">
+        {{ model_snapshot.error_message or "Sin ejecuciones de MLflow cargadas todavía." }}
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>
+    <span>Vuelos recientes</span>
+    <a class="btn btn-sm btn-secondary" href="/history">Ver todo el histórico</a>
+  </h2>
+  {% if recent_flights %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Misión</th>
+            <th>Estado</th>
+            <th>Modo</th>
+            <th>MET máx.</th>
+            <th>Altitud máx.</th>
+            <th>Max-Q</th>
+            <th>Alertas</th>
+            <th>Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in recent_flights %}
+            <tr>
+              <td>
+                <strong>{{ f.name }}</strong><br />
+                <span class="mono text-muted text-xs">{{ f.mission_id }}</span>
+              </td>
+              <td>
+                <span class="badge {% if f.status == 'RUNNING' %}badge-info{% elif f.status == 'COMPLETED' %}badge-success{% elif f.status == 'ARCHIVED' %}badge-muted{% else %}badge-warning{% endif %}">
+                  {{ f.status | fmt_status }}
+                </span>
+              </td>
+              <td>{{ f.source_mode | fmt_mode }}</td>
+              <td class="mono">{{ "%.1f s"|format(f.duration_met_s) }}</td>
+              <td class="mono">{{ "%.2f km"|format(f.max_altitude_asl_m / 1000.0) }}</td>
+              <td class="mono">{{ "%.2f kPa"|format(f.max_dynamic_pressure_pa / 1000.0) }}</td>
+              <td class="mono">
+                {% if f.anomaly_count > 0 %}
+                  <span class="badge badge-danger">{{ f.anomaly_count }}</span>
+                {% else %}
+                  <span class="badge badge-success">0</span>
+                {% endif %}
+              </td>
+              <td>
+                <a class="btn btn-sm btn-secondary" href="/history/{{ f.mission_id }}">Reproducir 3D</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Todavía no hay vuelos registrados. Inicia uno nuevo desde el formulario superior o abre la cabina 3D.</p>
+  {% endif %}
+</section>
+{% endblock %}

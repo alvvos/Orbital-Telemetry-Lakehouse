@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card error-card">
+  <span class="badge badge-danger">HTTP {{ status_code }}</span>
+  <h1>{{ error_title }}</h1>
+  <p>{{ error_message }}</p>
+  <p class="kpi-meta mono mt-sm">Identificador de solicitud: {{ request_id }}</p>
+  <div class="btn-row mt-lg">
+    <a class="btn" href="/">Volver al centro de control</a>
+    <a class="btn btn-secondary" href="/flights/live">Ir a vuelo en vivo</a>
+    <a class="btn btn-secondary" href="/history">Ir al histórico</a>
+  </div>
+</section>
+{% endblock %}

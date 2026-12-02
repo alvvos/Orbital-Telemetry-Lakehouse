@@ -42,7 +42,6 @@ class ExporterConfig:
     databricks_token: str | None
     databricks_volume_path: str | None
     exporter_enabled: bool
-    mission_id_override: str | None
     batch_size: int
     flush_interval_seconds: float
     local_spool_dir: Path
@@ -67,7 +66,6 @@ class ExporterConfig:
         host = (os.getenv("DATABRICKS_HOST") or "").strip() or None
         token = (os.getenv("DATABRICKS_TOKEN") or "").strip() or None
         volume_path = (os.getenv("DATABRICKS_VOLUME_PATH") or "").strip().rstrip("/") or None
-        mission_override = (os.getenv("EXPORTER_MISSION_ID") or "").strip() or None
         spool_raw = (os.getenv("EXPORTER_LOCAL_SPOOL_DIR") or "/tmp/lakehouse_spool").strip()
 
         return cls(
@@ -81,7 +79,6 @@ class ExporterConfig:
             databricks_token=token,
             databricks_volume_path=volume_path,
             exporter_enabled=_parse_bool(os.getenv("EXPORTER_ENABLED"), default=True),
-            mission_id_override=mission_override,
             batch_size=_parse_int(os.getenv("EXPORTER_BATCH_SIZE"), default=200, minimum=1),
             flush_interval_seconds=_parse_float(
                 os.getenv("EXPORTER_FLUSH_INTERVAL_SECONDS"), default=30.0, minimum=1.0

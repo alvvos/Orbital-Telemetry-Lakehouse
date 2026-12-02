@@ -34,7 +34,7 @@ class TestDatabricksConfigAndPhysics(unittest.TestCase):
                 "--schema",
                 "aiops_orbital",
                 "--volume-path",
-                "/Volumes/workspace/aiops_orbital/raw_telemetry/",
+                "/Volumes/workspace/aiops_orbital/processed_telemetry/",
                 "--checkpoint-volume-path",
                 "/Volumes/workspace/aiops_orbital/checkpoints/",
             ]

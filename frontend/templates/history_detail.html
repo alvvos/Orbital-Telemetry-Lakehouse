@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ flight.name }}</h1>
+    <p class="page-subtitle">
+      <span class="mono">{{ flight.mission_id }}</span> · {{ flight.body_name }} · Inicio {{ flight.started_at | fmt_ts }}
+      <span class="badge {% if flight.status == 'RUNNING' %}badge-info{% elif flight.status == 'COMPLETED' %}badge-success{% elif flight.status == 'ARCHIVED' %}badge-muted{% else %}badge-warning{% endif %}">{{ flight.status | fmt_status }}</span>
+    </p>
+  </div>
+  <div class="btn-row">
+    <a class="btn btn-secondary" href="/history">Volver al histórico</a>
+    <a class="btn btn-secondary" href="/history/{{ flight.mission_id }}/export?fmt=json">Exportar JSON</a>
+    <a class="btn btn-secondary" href="/history/{{ flight.mission_id }}/export?fmt=csv">Exportar CSV</a>
+  </div>
+</div>
+
+<section class="grid-4">
+  <div class="card kpi-card">
+    <div class="kpi-label">Duración MET y muestras 3D</div>
+    <div class="kpi-value">{{ "%.1f s"|format(flight.duration_met_s) }}</div>
+    <div class="kpi-meta">{{ trajectory_count }} puntos cargados ({{ flight.sample_count }} totales)</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Altitud y velocidad máx.</div>
+    <div class="kpi-value">{{ "%.2f km"|format(flight.max_altitude_asl_m / 1000.0) }}</div>
+    <div class="kpi-meta">{{ "%.1f m/s"|format(flight.max_orbital_speed_ms) }} · Órbita: {{ "Sí" if flight.reached_orbit else "No" }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Max-Q, carga G y estrés térmico</div>
+    <div class="kpi-value">{{ "%.2f kPa"|format(flight.max_dynamic_pressure_pa / 1000.0) }}</div>
+    <div class="kpi-meta">{{ "%.2f G"|format(flight.max_g_force) }} · Estrés {{ "%.3f"|format(flight.max_thermal_stress_index) }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Anomalías y combustible mín.</div>
+    <div class="kpi-value">{{ flight.anomaly_count }} alertas</div>
+    <div class="kpi-meta">Combustible mín. {{ "%.1f%%"|format(flight.min_liquid_fuel_pct) }}</div>
+  </div>
+</section>
+
+<section class="cockpit-grid">
+  <div class="card">
+    <h2>
+      <span>Reproducción orbital 3D (Three.js)</span>
+      <span id="replay-status-badge" class="badge badge-info">Listo</span>
+    </h2>
+    <div id="orbital-viewport-3d" class="viewport-3d">
+      <div class="viewport-overlay">
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="free">Cámara libre</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="follow">Seguir nave</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="polar">Vista polar</button>
+      </div>
+      <div class="viewport-overlay-right" id="orbital-hud-overlay">
+        Sin muestras de trayectoria
+      </div>
+    </div>
+
+    <div class="replay-bar">
+      <button type="button" id="replay-play-btn" class="btn btn-sm btn-success">Reproducir</button>
+      <button type="button" id="replay-pause-btn" class="btn btn-sm btn-secondary">Pausar</button>
+      <select id="replay-speed-select" aria-label="Velocidad de reproducción">
+        <option value="1">1x</option>
+        <option value="2" selected>2x</option>
+        <option value="5">5x</option>
+        <option value="10">10x</option>
+      </select>
+      <input id="replay-scrubber" type="range" min="0" max="0" value="0" />
+      <span id="replay-counter" class="mono text-muted text-xs">0 / 0</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Administración del vuelo</span></h2>
+    <form method="post" action="/history/{{ flight.mission_id }}/update">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-group">
+        <label for="edit-name">Nombre de la misión</label>
+        <input id="edit-name" type="text" name="name" value="{{ flight.name }}" required minlength="3" maxlength="80" />
+      </div>
+      <div class="form-group">
+        <label for="edit-status">Estado administrativo</label>
+        <select id="edit-status" name="status">
+          {% for opt in ['COMPLETED', 'STOPPED', 'ARCHIVED'] %}
+            <option value="{{ opt }}" {% if flight.status == opt %}selected{% endif %}>{{ opt | fmt_status }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="edit-tags">Etiquetas (separadas por coma)</label>
+        <input id="edit-tags" type="text" name="tags" value="{{ flight.tags }}" maxlength="120" />
+      </div>
+      <div class="form-group">
+        <label for="edit-notes">Notas operativas</label>
+        <textarea id="edit-notes" name="notes" rows="5" maxlength="500">{{ flight.notes }}</textarea>
+      </div>
+      <button class="btn w-full" type="submit">Guardar cambios</button>
+    </form>
+
+    {% if not is_active %}
+      <form method="post" action="/history/{{ flight.mission_id }}/delete" class="mt-lg" onsubmit="return confirm('¿Eliminar permanentemente este vuelo del histórico local?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="btn btn-danger w-full" type="submit">Eliminar vuelo del histórico</button>
+      </form>
+    {% else %}
+      <div class="alert alert-warning mt-lg mb-0">
+        Este vuelo está activo. Detenlo en la cabina en vivo antes de eliminarlo.
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card mb-lg">
+  <h2>
+    <span>Envolvente física 3D del vuelo histórico</span>
+    <div class="btn-row">
+      <label class="kpi-meta" for="envelope-color-select">Color por:</label>
+      <select id="envelope-color-select">
+        <option value="thermal_stress_index">Estrés térmico</option>
+        <option value="dynamic_pressure">Presión dinámica Q (Pa)</option>
+        <option value="g_force">Carga estructural (G)</option>
+        <option value="anomaly_score">Puntuación de anomalía</option>
+      </select>
+    </div>
+  </h2>
+  <div id="flight-envelope-3d" class="plotly-3d-box"></div>
+</section>
+
+<section class="card">
+  <h2>
+    <span>Cortes de aislamiento y anomalías aisladas (Plotly)</span>
+    <div class="btn-row">
+      <label class="kpi-meta" for="isolation-projection-select">Plano:</label>
+      <select id="isolation-projection-select">
+        <option value="pca_2d">PCA 2D (8 dimensiones)</option>
+        <option value="thermal_g">Estrés térmico × Carga G</option>
+        <option value="q_aoa">Presión Q × Ángulo de ataque</option>
+        <option value="vel_alt">Velocidad orbital × Altitud ASL</option>
+      </select>
+      <label class="kpi-meta" for="isolation-tree-select">Árbol:</label>
+      <select id="isolation-tree-select">
+        <option value="42">Árbol #1</option>
+        <option value="107">Árbol #2</option>
+        <option value="314">Árbol #3</option>
+      </select>
+    </div>
+  </h2>
+  <p id="isolation-cuts-summary" class="kpi-meta mb-sm">
+    Partición espacial sobre el vuelo histórico seleccionado.
+  </p>
+  <div id="isolation-cuts-plot" class="plotly-3d-box"></div>
+</section>
+
+<script id="history-trajectory-data" type="application/json">{{ trajectory_json | safe }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/orbital_scene_3d.js?v={{ asset_v }}"></script>
+<script src="/static/js/flight_envelope_3d.js?v={{ asset_v }}"></script>
+<script src="/static/js/isolation_cuts_plotly.js?v={{ asset_v }}"></script>
+<script src="/static/js/history_replay_3d.js?v={{ asset_v }}"></script>
+{% endblock %}

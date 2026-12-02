@@ -1,0 +1,14 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 105
+exclude = [
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "databricks/notebooks",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]

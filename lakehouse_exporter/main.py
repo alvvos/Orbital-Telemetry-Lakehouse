@@ -9,7 +9,6 @@ from types import FrameType
 from lakehouse_exporter.config import ExporterConfig
 from lakehouse_exporter.databricks_uploader import DatabricksVolumeUploader
 from lakehouse_exporter.kafka_source import KafkaTelemetrySource
-from lakehouse_exporter.mission_tracker import MissionTracker
 from lakehouse_exporter.parquet_writer import ParquetBatchWriter
 from lakehouse_exporter.service import LakehouseExporterService
 
@@ -32,16 +31,11 @@ def build_service(config: ExporterConfig) -> LakehouseExporterService:
     )
     writer = ParquetBatchWriter(spool_dir=config.local_spool_dir)
     uploader = DatabricksVolumeUploader(config=config)
-    mission_tracker = MissionTracker(
-        state_dir=config.local_spool_dir,
-        mission_id_override=config.mission_id_override,
-    )
     return LakehouseExporterService(
         config=config,
         source=source,
         writer=writer,
         uploader=uploader,
-        mission_tracker=mission_tracker,
     )
 
 

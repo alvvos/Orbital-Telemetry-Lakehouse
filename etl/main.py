@@ -79,19 +79,26 @@ class ETLEngine:
         mass_flow = 0.0
 
         if self.prev_event is not None:
-            delta_met = current.mission_time - self.prev_event.mission_time
+            if current.mission_id != self.prev_event.mission_id:
+                logger.info(
+                    "Cambio de mission_id detectado (%s -> %s). Reiniciando derivadas del ETL.",
+                    self.prev_event.mission_id,
+                    current.mission_id,
+                )
+            else:
+                delta_met = current.mission_time - self.prev_event.mission_time
 
-            if delta_met > 1e-5:
-                if self.prev_v_speed is not None:
-                    v_accel = (v_speed - self.prev_v_speed) / delta_met
+                if delta_met > 1e-5:
+                    if self.prev_v_speed is not None:
+                        v_accel = (v_speed - self.prev_v_speed) / delta_met
 
-                if eng.stage == self.prev_event.engineering.stage:
-                    delta_mass = self.prev_event.engineering.total_mass - eng.total_mass
-                    mass_flow = max(0.0, delta_mass / delta_met)
-                elif eng.specific_impulse > 0.0 and eng.thrust > 0.0:
-                    mass_flow = eng.thrust / (eng.specific_impulse * G0)
-            elif delta_met < 0.0:
-                logger.warning("Reinicio de MET detectado. Purgando estado histórico del ETL.")
+                    if eng.stage == self.prev_event.engineering.stage:
+                        delta_mass = self.prev_event.engineering.total_mass - eng.total_mass
+                        mass_flow = max(0.0, delta_mass / delta_met)
+                    elif eng.specific_impulse > 0.0 and eng.thrust > 0.0:
+                        mass_flow = eng.thrust / (eng.specific_impulse * G0)
+                elif delta_met < 0.0:
+                    logger.warning("Reinicio de MET detectado. Purgando estado histórico del ETL.")
 
         self.prev_event = current
         self.prev_v_speed = v_speed

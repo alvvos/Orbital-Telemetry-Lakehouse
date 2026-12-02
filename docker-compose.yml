@@ -18,7 +18,13 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-  
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:29092"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
+
   kafdrop:
     image: obsidiandynamics/kafdrop:4.0.1
     container_name: kafdrop
@@ -27,33 +33,40 @@ services:
     environment:
       KAFKA_BROKERCONNECT: "kafka:29092"
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
 
   ingestion:
-    build: 
+    build:
       context: ./ingestion
-    container_name: krpc_ingestion
+    container_name: ingestion
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      INGESTION_CONTROL_PORT: "8001"
+      INGESTION_AUTO_START: "true"
 
   etl:
     build:
       context: ./etl
-    container_name: krpc_etl
+    container_name: etl
     depends_on:
-      - kafka
-      - ingestion
+      kafka:
+        condition: service_healthy
+      ingestion:
+        condition: service_started
     environment:
       KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
 
   lakehouse_exporter:
     build:
       context: ./lakehouse_exporter
-    container_name: krpc_lakehouse_exporter
+    container_name: exporter
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -64,5 +77,28 @@ services:
       - lakehouse_spool:/tmp/lakehouse_spool
     restart: unless-stopped
 
+  frontend:
+    build:
+      context: ./frontend
+    container_name: frontend
+    depends_on:
+      kafka: 
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      FRONTEND_KAFKA_PROCESSED_TOPIC: "telemetria.procesada"
+      KAFKA_RAW_TOPIC: "telemetria.raw"
+      FRONTEND_DB_PATH: "/tmp/frontend_data/mission_control.db"
+      FRONTEND_INGESTION_CONTROL_URL: "http://ingestion:8001"
+    volumes:
+      - frontend_data:/tmp/frontend_data
+    restart: unless-stopped
+
 volumes:
   lakehouse_spool:
+  frontend_data:

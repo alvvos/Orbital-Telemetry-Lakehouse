@@ -1,7 +1,9 @@
 import time
 import math
 import random
-from typing import Protocol
+import uuid
+from datetime import datetime, timezone
+from typing import Optional, Protocol
 import krpc
 from domain.models import (
     RawTelemetryEvent,
@@ -11,8 +13,17 @@ from domain.models import (
     EngineeringState
 )
 
+
+def generate_mission_id(timestamp: Optional[float] = None) -> str:
+    """Genera un identificador canónico único de misión en el punto de origen."""
+    ts = time.time() if timestamp is None else timestamp
+    ts_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"mission_{ts_str}_{uuid.uuid4().hex[:8]}"
+
+
 class TelemetrySource(Protocol):
     """Contrato de interfaz para cualquier proveedor de telemetría espacial."""
+    mission_id: str
     def read_telemetry(self) -> RawTelemetryEvent:
         ...
     def close(self) -> None:
@@ -20,7 +31,8 @@ class TelemetrySource(Protocol):
 
 class KRPCSource:
     """Conector en tiempo real hacia Kerbal Space Program vía protocolo RPC."""
-    def __init__(self, name: str = "IngestionService"):
+    def __init__(self, name: str = "IngestionService", mission_id: Optional[str] = None):
+        self.mission_id = mission_id or generate_mission_id()
         self.conn = krpc.connect(name=name)
         self.vessel = self.conn.space_center.active_vessel
         self.body = self.vessel.orbit.body
@@ -41,6 +53,7 @@ class KRPCSource:
         ec_pct = (resources.amount("ElectricCharge") / ec_max * 100.0) if ec_max > 0 else 100.0
 
         return RawTelemetryEvent(
+            mission_id=self.mission_id,
             timestamp=time.time(),
             mission_time=self.vessel.met,
             vessel_status=self.vessel.situation.name,
@@ -93,7 +106,8 @@ class KRPCSource:
 
 class MockSource:
     """Simulador físico sintético de ascenso y propagación kepleriana sobre Kerbin."""
-    def __init__(self, dt: float = 0.1):
+    def __init__(self, dt: float = 0.1, mission_id: Optional[str] = None):
+        self.mission_id = mission_id or generate_mission_id()
         self.dt = dt
         self.met = 0.0
         self.r_planet = 600000.0
@@ -171,11 +185,11 @@ class MockSource:
         lon = ((lon_eci - math.degrees(self.omega_planet * self.met) + self.lon_0 + 180.0) % 360.0) - 180.0
 
         total_mass = self.dry_mass + self.fuel_mass
-        g_local = self.mu / (r ** 2)
         g_force = (thrust / total_mass) / 9.80665 if thrust > 0 else 0.02
         mach = surf_speed / 340.0 if alt_asl < 70000.0 else 0.0
 
         return RawTelemetryEvent(
+            mission_id=self.mission_id,
             timestamp=time.time(),
             mission_time=round(self.met, 2),
             vessel_status=status,

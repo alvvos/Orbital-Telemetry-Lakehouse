@@ -49,6 +49,7 @@ class EngineeringState(BaseModel):
 
 class RawTelemetryEvent(BaseModel):
     """Contrato raíz consumido desde telemetria.raw."""
+    mission_id: str = Field(..., min_length=1)
     timestamp: float
     mission_time: float = Field(..., ge=0.0)
     vessel_status: str

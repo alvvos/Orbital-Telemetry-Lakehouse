@@ -70,6 +70,7 @@ class EngineeringState(BaseModel):
 class RawTelemetryEvent(BaseModel):
     """Contrato raíz consumido desde telemetria.raw."""
 
+    mission_id: str = Field(..., min_length=1)
     timestamp: float
     mission_time: float = Field(..., ge=0.0)
     vessel_status: str
@@ -155,16 +156,14 @@ TELEMETRY_ARROW_SCHEMA: pa.Schema = pa.schema(
 )
 
 
-def flatten_telemetry_event(
-    event: ProcessedTelemetryEvent, mission_id: str
-) -> dict[str, Any]:
+def flatten_telemetry_event(event: ProcessedTelemetryEvent) -> dict[str, Any]:
     """Aplana un ProcessedTelemetryEvent preservando sus 50 columnas escalares con marca UTC."""
     event_ts = datetime.fromtimestamp(event.timestamp, tz=timezone.utc)
     pos_x, pos_y, pos_z = event.kinematics.position_eci
     vel_x, vel_y, vel_z = event.kinematics.velocity_eci
 
     return {
-        "mission_id": mission_id,
+        "mission_id": event.mission_id,
         "event_timestamp": event_ts,
         "event_timestamp_epoch": float(event.timestamp),
         "mission_time": float(event.mission_time),

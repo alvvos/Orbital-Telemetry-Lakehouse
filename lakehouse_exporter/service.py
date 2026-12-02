@@ -10,7 +10,6 @@ from lakehouse_exporter.config import ExporterConfig
 from lakehouse_exporter.contracts import ProcessedTelemetryEvent, flatten_telemetry_event
 from lakehouse_exporter.databricks_uploader import VolumeUploader
 from lakehouse_exporter.kafka_source import TelemetrySource
-from lakehouse_exporter.mission_tracker import MissionTracker
 from lakehouse_exporter.parquet_writer import BatchWriter
 
 logger = logging.getLogger(__name__)
@@ -25,7 +24,6 @@ class LakehouseExporterService:
         source: TelemetrySource,
         writer: BatchWriter,
         uploader: VolumeUploader,
-        mission_tracker: MissionTracker,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Inyecta todas las dependencias siguiendo inversión de dependencias (DIP)."""
@@ -33,7 +31,6 @@ class LakehouseExporterService:
         self._source = source
         self._writer = writer
         self._uploader = uploader
-        self._mission_tracker = mission_tracker
         self._clock = clock
         self._running = False
         self._buffer: list[dict[str, Any]] = []
@@ -41,15 +38,12 @@ class LakehouseExporterService:
         self._last_flush_ts: float = self._clock()
 
     def process_events(self, events: list[ProcessedTelemetryEvent]) -> int:
-        """Aplana eventos, gestiona cambios de misión y dispara flushes por tamaño o tiempo."""
+        """Aplana eventos usando el mission_id de origen y dispara flushes por tamaño o tiempo."""
         flushed_batches = 0
         total_events = len(events)
         for idx, event in enumerate(events):
             is_last_in_poll = idx == total_events - 1
-            mission_id = self._mission_tracker.resolve_mission_id(
-                mission_time=event.mission_time,
-                event_timestamp=event.timestamp,
-            )
+            mission_id = event.mission_id
             if (
                 self._buffer
                 and self._buffer_mission_id is not None
@@ -59,7 +53,7 @@ class LakehouseExporterService:
                     flushed_batches += 1
 
             self._buffer_mission_id = mission_id
-            self._buffer.append(flatten_telemetry_event(event, mission_id))
+            self._buffer.append(flatten_telemetry_event(event))
 
             if len(self._buffer) >= self._config.batch_size:
                 if self.flush_buffer(commit_offsets=is_last_in_poll):

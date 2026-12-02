@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Model Registry (Unity Catalog y MLflow)</h1>
+    <p class="page-subtitle">
+      Modelo: <span class="mono">{{ snapshot.registered_model_name }}</span> · Experimento: <span class="mono">{{ snapshot.experiment_name }}</span>
+    </p>
+  </div>
+  <div class="btn-row">
+    <form method="post" action="/models/refresh" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <button class="btn" type="submit">Refrescar desde Databricks</button>
+    </form>
+    <a class="btn btn-secondary" href="/flights/live">Ir a cabina 3D</a>
+  </div>
+</div>
+
+{% if snapshot.error_message %}
+  <div class="alert alert-warning">
+    <strong>{{ snapshot.mode_label }}:</strong> {{ snapshot.error_message }}
+  </div>
+{% else %}
+  <div class="alert alert-success">
+    <strong>{{ snapshot.mode_label }}</strong> · Última consulta {{ snapshot.fetched_at | fmt_ts }}
+  </div>
+{% endif %}
+
+{% if highlighted_version %}
+  <section class="card card-highlight mb-md">
+    <h2>
+      <span>Detalle de versión v{{ highlighted_version.version }}</span>
+      <span class="badge badge-info">{{ highlighted_version.status | fmt_status }}</span>
+    </h2>
+    <div class="telemetry-mini-grid">
+      <div class="telemetry-cell"><div class="label">ID de ejecución</div><div class="val">{{ highlighted_version.run_id or "-" }}</div></div>
+      <div class="telemetry-cell"><div class="label">Alias</div><div class="val">{{ highlighted_version.aliases | join(', ') if highlighted_version.aliases else "-" }}</div></div>
+      <div class="telemetry-cell"><div class="label">Creada</div><div class="val">{{ highlighted_version.creation_timestamp | fmt_ts }}</div></div>
+      <div class="telemetry-cell"><div class="label">Actualizada</div><div class="val">{{ highlighted_version.last_updated_timestamp | fmt_ts }}</div></div>
+    </div>
+    {% if highlighted_version.description %}
+      <p class="kpi-meta mt-sm">{{ highlighted_version.description }}</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+<section class="grid-2">
+  <div class="card">
+    <h2><span>Versiones registradas en Unity Catalog ({{ snapshot.versions | length }})</span></h2>
+    {% if snapshot.versions %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Versión</th>
+              <th>Estado</th>
+              <th>Alias</th>
+              <th>Ejecución MLflow</th>
+              <th>Fecha</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for v in snapshot.versions %}
+              <tr>
+                <td class="mono"><a href="/models/versions/{{ v.version }}">v{{ v.version }}</a></td>
+                <td><span class="badge badge-success">{{ v.status | fmt_status }}</span></td>
+                <td class="mono">{{ v.aliases | join(', ') if v.aliases else "-" }}</td>
+                <td class="mono">{{ v.run_id[:12] if v.run_id else "-" }}</td>
+                <td class="mono">{{ v.creation_timestamp | fmt_ts }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="page-subtitle">No hay versiones remotas disponibles en este momento.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2><span>Ejecuciones MLflow recientes ({{ snapshot.recent_runs | length }})</span></h2>
+    {% if snapshot.recent_runs %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID de ejecución</th>
+              <th>Delta Gold</th>
+              <th>Anomalías (train / test)</th>
+              <th>p05 / p50 / p95</th>
+              <th>Ventanas</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in snapshot.recent_runs %}
+              <tr>
+                <td class="mono">{{ r.run_id[:10] }}…</td>
+                <td class="mono">v{{ r.params.get('gold_delta_version', '-') }}</td>
+                <td class="mono">
+                  {{ "%.2f%%"|format(r.metrics.get('train_anomaly_rate', 0.0) * 100.0) }} /
+                  {{ "%.2f%%"|format(r.metrics.get('test_anomaly_rate', 0.0) * 100.0) }}
+                </td>
+                <td class="mono">
+                  {{ "%.3f"|format(r.metrics.get('test_score_p05', 0.0)) }} /
+                  {{ "%.3f"|format(r.metrics.get('test_score_p50', 0.0)) }} /
+                  {{ "%.3f"|format(r.metrics.get('test_score_p95', 0.0)) }}
+                </td>
+                <td class="mono">{{ r.metrics.get('train_windows', 0) | int }} + {{ r.metrics.get('test_windows', 0) | int }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="page-subtitle">Sin ejecuciones MLflow recuperadas (requiere conectividad a Databricks).</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card mb-lg">
+  <h2>
+    <span>Resultados de anomalías en Gold ({{ evaluated_predictions | length }} ventanas · {{ flagged_count }} bajo umbral {{ filters.threshold }})</span>
+  </h2>
+  <form method="get" action="/models" class="form-grid form-grid-inline mb-md">
+    <div class="form-group mb-0">
+      <label for="m-thr">Umbral anomaly_score [-1.0, 1.0]</label>
+      <input id="m-thr" type="number" name="threshold" value="{{ filters.threshold }}" step="0.01" min="-1" max="1" />
+    </div>
+    <div class="form-group mb-0">
+      <label for="m-mission">Filtrar por mission_id</label>
+      <input id="m-mission" type="text" name="mission_id" value="{{ filters.mission_id }}" placeholder="Opcional" />
+    </div>
+    <div class="btn-row">
+      <button class="btn" type="submit">Aplicar umbral</button>
+      <a class="btn btn-secondary" href="/models">Restablecer</a>
+    </div>
+  </form>
+
+  {% if evaluated_predictions %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Misión</th>
+            <th>Ventana (MET)</th>
+            <th>Fase dominante</th>
+            <th>Puntuación de anomalía</th>
+            <th>Estado en umbral</th>
+            <th>Ejecución MLflow</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in evaluated_predictions %}
+            <tr>
+              <td class="mono">{{ p.mission_id }}</td>
+              <td class="mono">#{{ p.window_index }} ({{ "%.0f"|format(p.window_start_met) }}–{{ "%.0f"|format(p.window_end_met) }} s)</td>
+              <td>{{ p.dominant_vessel_status | fmt_status }}</td>
+              <td class="mono">{{ "%.5f"|format(p.anomaly_score) }}</td>
+              <td>
+                {% if p.is_anomaly_at_threshold %}
+                  <span class="badge badge-danger">Anomalía</span>
+                {% else %}
+                  <span class="badge badge-success">Nominal</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ p.mlflow_run_id[:10] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Para listar filas remotas de <span class="mono">gold_anomaly_predictions</span> directamente aquí, configura <span class="mono">DATABRICKS_WAREHOUSE_ID</span> en <span class="mono">.env</span>. Debajo se muestran las evaluaciones locales registradas en vuelo.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2><span>Evaluaciones locales de anomalías en vuelos recientes</span></h2>
+  {% if local_flights %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Vuelo</th>
+            <th>Estado</th>
+            <th>Alertas detectadas</th>
+            <th>Puntuación mínima</th>
+            <th>Inspección</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in local_flights %}
+            <tr>
+              <td><strong>{{ f.name }}</strong> <span class="mono text-muted">({{ f.mission_id }})</span></td>
+              <td><span class="badge badge-muted">{{ f.status | fmt_status }}</span></td>
+              <td class="mono">
+                {% if f.anomaly_count > 0 %}
+                  <span class="badge badge-danger">{{ f.anomaly_count }}</span>
+                {% else %}
+                  <span class="badge badge-success">0</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ "%.5f"|format(f.min_anomaly_score) if f.min_anomaly_score is not none else "-" }}</td>
+              <td><a class="btn btn-sm btn-secondary" href="/history/{{ f.mission_id }}">Ver en 3D</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Aún no hay vuelos evaluados en local.</p>
+  {% endif %}
+</section>
+{% endblock %}

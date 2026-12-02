@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Cabina de vuelo en vivo 3D</h1>
+    <p class="page-subtitle">
+      Flujo directo desde <span class="mono">{{ live_snapshot.topic }}</span>
+      <span id="ws-status-badge" class="badge badge-info">Conectando WebSocket…</span>
+      <span id="kafka-status-badge" class="badge {% if live_snapshot.kafka_connected %}badge-success{% else %}badge-warning{% endif %}">
+        {{ live_snapshot.kafka_status_message }}
+      </span>
+    </p>
+  </div>
+  <div class="btn-row">
+    {% if control_status.active_flight %}
+      <a class="btn btn-secondary" href="/history/{{ control_status.active_mission_id }}">Ver registro actual</a>
+    {% endif %}
+    <a class="btn btn-secondary" href="/models">Model Registry</a>
+  </div>
+</div>
+
+<section class="cockpit-grid">
+  <div class="card">
+    <h2>
+      <span>Trayectoria orbital 3D (marco ECI · Kerbin)</span>
+      <span id="live-phase-badge" class="badge badge-muted">Esperando telemetría</span>
+    </h2>
+    <div id="orbital-viewport-3d" class="viewport-3d">
+      <div class="viewport-overlay">
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="free">Cámara libre</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="follow">Seguir nave</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-camera-mode="polar">Vista polar</button>
+      </div>
+      <div class="viewport-overlay-right" id="orbital-hud-overlay">
+        MET: 0.0 s | Altitud: 0.00 km | Vel.: 0.0 m/s
+      </div>
+    </div>
+
+    <div class="telemetry-mini-grid mt-md">
+      <div class="telemetry-cell"><div class="label">MET</div><div class="val" id="hud-met">--</div></div>
+      <div class="telemetry-cell"><div class="label">Altitud ASL</div><div class="val" id="hud-alt">--</div></div>
+      <div class="telemetry-cell"><div class="label">Velocidad orbital</div><div class="val" id="hud-vel">--</div></div>
+      <div class="telemetry-cell"><div class="label">Apoapsis / Periapsis</div><div class="val" id="hud-apsides">--</div></div>
+      <div class="telemetry-cell"><div class="label">Presión Q / Mach</div><div class="val" id="hud-q-mach">--</div></div>
+      <div class="telemetry-cell"><div class="label">Carga G / TWR</div><div class="val" id="hud-g-twr">--</div></div>
+      <div class="telemetry-cell"><div class="label">Estrés térmico</div><div class="val" id="hud-thermal">--</div></div>
+      <div class="telemetry-cell"><div class="label">Combustible / Δv</div><div class="val" id="hud-fuel-dv">--</div></div>
+      <div class="telemetry-cell"><div class="label">Energía vis-viva</div><div class="val" id="hud-energy">--</div></div>
+      <div class="telemetry-cell"><div class="label">Actitud (P/H/R)</div><div class="val" id="hud-attitude">--</div></div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <h2>
+        <span>Diagnóstico del modelo en vivo</span>
+        <span id="hud-anomaly-badge" class="badge badge-success">Nominal</span>
+      </h2>
+      <div class="telemetry-mini-grid">
+        <div class="telemetry-cell">
+          <div class="label">Puntuación de anomalía</div>
+          <div class="val" id="hud-anomaly-score">--</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="label">Etapa activa</div>
+          <div class="val" id="hud-stage">--</div>
+        </div>
+      </div>
+      <p class="kpi-meta mt-sm" id="hud-model-source">
+        Fuente: {{ model_snapshot.registered_model_name }} ({{ model_snapshot.mode_label }})
+      </p>
+      <div id="hud-anomaly-reasons" class="kpi-meta text-danger"></div>
+    </div>
+
+    <div class="card">
+      <h2><span>Control de vuelo</span></h2>
+      {% if control_status.active_flight %}
+        <div class="alert alert-info mb-sm">
+          <strong>Vuelo en curso:</strong> {{ control_status.active_flight.name }}<br />
+          <span class="mono text-xs">{{ control_status.active_mission_id }} · {{ control_status.active_source_mode | fmt_mode }}</span>
+        </div>
+        <form method="post" action="/flights/stop" class="mb-md">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <div class="form-group">
+            <label for="stop-status">Estado de cierre</label>
+            <select id="stop-status" name="final_status">
+              <option value="STOPPED">Detenido manualmente</option>
+              <option value="COMPLETED">Misión completada</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="stop-notes">Notas de cierre (opcional)</label>
+            <input id="stop-notes" type="text" name="notes" placeholder="Observaciones del operador…" maxlength="500" />
+          </div>
+          <button class="btn btn-danger w-full" type="submit">Detener vuelo activo</button>
+        </form>
+      {% endif %}
+
+      <form method="post" action="/flights/start">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="form-group">
+          <label for="start-name">Nombre del nuevo vuelo</label>
+          <input id="start-name" type="text" name="name" value="Misión orbital Kerbin" required minlength="3" maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label for="start-mode">Fuente y modo de vuelo</label>
+          <select id="start-mode" name="source_mode">
+            {% if control_status.ingestion_http_available %}
+              <option value="INGESTION_ENGINE">Motor de ingesta (iniciar contenedor ingestion vía HTTP)</option>
+            {% endif %}
+            <option value="SIMULATED_ASCENT">Simulación nominal (publica en telemetria.raw → etl)</option>
+            <option value="SIMULATED_ANOMALY">Simulación con anomalía térmica o de carga G</option>
+            <option value="KAFKA_OBSERVE">Observar telemetria.procesada (KSP / ingestion externo)</option>
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="start-freq">Frecuencia (Hz)</label>
+            <input id="start-freq" type="number" name="frequency_hz" value="10" min="1" max="20" step="1" />
+          </div>
+          <div class="form-group">
+            <label for="start-inc">Inclinación (°)</label>
+            <input id="start-inc" type="number" name="inclination_deg" value="28.5" min="0" max="90" step="0.5" />
+          </div>
+          <div class="form-group">
+            <label for="start-alt">Altitud objetivo (km)</label>
+            <input id="start-alt" type="number" name="target_altitude_km" value="100" min="75" max="500" step="5" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="start-notes">Notas operativas</label>
+          <textarea id="start-notes" name="notes" rows="2" maxlength="500" placeholder="Objetivo de órbita o prueba de anomalía…"></textarea>
+        </div>
+        <button class="btn btn-success w-full" type="submit">Iniciar vuelo nuevo</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section class="card mb-lg">
+  <h2>
+    <span>Envolvente física 3D en tiempo real (MET × velocidad orbital × altitud ASL)</span>
+    <div class="btn-row">
+      <label class="kpi-meta" for="envelope-color-select">Color por:</label>
+      <select id="envelope-color-select">
+        <option value="thermal_stress_index">Estrés térmico</option>
+        <option value="dynamic_pressure">Presión dinámica Q (Pa)</option>
+        <option value="g_force">Carga estructural (G)</option>
+        <option value="anomaly_score">Puntuación de anomalía</option>
+      </select>
+    </div>
+  </h2>
+  <div id="flight-envelope-3d" class="plotly-3d-box"></div>
+</section>
+
+<section class="card">
+  <h2>
+    <span>Cortes de aislamiento y anomalías aisladas (Plotly)</span>
+    <div class="btn-row">
+      <label class="kpi-meta" for="isolation-projection-select">Plano:</label>
+      <select id="isolation-projection-select">
+        <option value="pca_2d">PCA 2D (8 dimensiones)</option>
+        <option value="thermal_g">Estrés térmico × Carga G</option>
+        <option value="q_aoa">Presión Q × Ángulo de ataque</option>
+        <option value="vel_alt">Velocidad orbital × Altitud ASL</option>
+      </select>
+      <label class="kpi-meta" for="isolation-tree-select">Árbol:</label>
+      <select id="isolation-tree-select">
+        <option value="42">Árbol #1</option>
+        <option value="107">Árbol #2</option>
+        <option value="314">Árbol #3</option>
+      </select>
+    </div>
+  </h2>
+  <p id="isolation-cuts-summary" class="kpi-meta mb-sm">
+    Esperando muestras de telemetría para trazar las particiones de aislamiento.
+  </p>
+  <div id="isolation-cuts-plot" class="plotly-3d-box"></div>
+</section>
+
+<script id="initial-trail-data" type="application/json">{{ initial_trail_json | safe }}</script>
+<script id="initial-latest-data" type="application/json">{{ initial_latest_json | safe }}</script>
+<script id="initial-assessment-data" type="application/json">{{ initial_assessment_json | safe }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/orbital_scene_3d.js?v={{ asset_v }}"></script>
+<script src="/static/js/flight_envelope_3d.js?v={{ asset_v }}"></script>
+<script src="/static/js/isolation_cuts_plotly.js?v={{ asset_v }}"></script>
+<script src="/static/js/live_stream.js?v={{ asset_v }}"></script>
+{% endblock %}

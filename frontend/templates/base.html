@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ page_title }} · AIOps Orbital</title>
+  <link rel="stylesheet" href="/static/css/mission_control.css?v={{ asset_v }}" />
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span>AIOps Orbital</span>
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-sub">Centro de control</span>
+      </a>
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="/" class="{% if active_nav == 'dashboard' %}active{% endif %}">Resumen</a>
+        <a href="/flights/live" class="{% if active_nav == 'live' %}active{% endif %}">Vuelo en vivo 3D</a>
+        <a href="/history" class="{% if active_nav == 'history' %}active{% endif %}">Histórico de vuelos</a>
+        <a href="/models" class="{% if active_nav == 'models' %}active{% endif %}">Model Registry</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% if flash_msg %}
+      <div class="alert alert-{{ flash_level if flash_level in ['success', 'warning', 'danger', 'info'] else 'info' }}">
+        {{ flash_msg }}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <span>AIOps Orbital</span>
+    <span class="mono">Kafka · Databricks · MLflow</span>
+  </footer>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

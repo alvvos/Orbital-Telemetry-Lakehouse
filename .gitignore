@@ -1,6 +1,10 @@
 .env
 .env.*
+!.env.example
+.ssh
 
+*.db
+*.sqlite*
 *.parquet
 lakehouse_exporter/spool/
 .spool/

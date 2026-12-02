@@ -84,7 +84,7 @@ class LakehouseConfig:
         default_schema = os.getenv("DATABRICKS_SCHEMA", "aiops_orbital")
         default_volume = os.getenv(
             "DATABRICKS_VOLUME_PATH",
-            f"/Volumes/{default_catalog}/{default_schema}/raw_telemetry",
+            f"/Volumes/{default_catalog}/{default_schema}/processed_telemetry",
         )
         default_checkpoint = os.getenv(
             "DATABRICKS_CHECKPOINT_VOLUME_PATH",

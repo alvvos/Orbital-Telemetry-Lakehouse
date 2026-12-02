@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Administración del histórico de vuelos</h1>
+    <p class="page-subtitle">Busca, audita en 3D, renombra, archiva, exporta o elimina vuelos del repositorio local y sincroniza resúmenes de Databricks Gold.</p>
+  </div>
+  <div class="btn-row">
+    <form method="post" action="/history/sync-databricks" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <button class="btn btn-secondary" type="submit">Sincronizar Databricks Gold</button>
+    </form>
+    <a class="btn" href="/flights/live">Nuevo vuelo en vivo</a>
+  </div>
+</div>
+
+<section class="card mb-lg">
+  <form method="get" action="/history" class="form-grid form-grid-inline">
+    <div class="form-group mb-0">
+      <label for="f-search">Buscar (nombre, ID, etiqueta o notas)</label>
+      <input id="f-search" type="text" name="search" value="{{ filters.search }}" placeholder="mission_… o Kerbin" />
+    </div>
+    <div class="form-group mb-0">
+      <label for="f-status">Estado</label>
+      <select id="f-status" name="status">
+        {% for opt in ['ALL', 'RUNNING', 'COMPLETED', 'STOPPED', 'ARCHIVED'] %}
+          <option value="{{ opt }}" {% if filters.status == opt %}selected{% endif %}>{{ opt | fmt_status }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-group mb-0">
+      <label for="f-origin">Origen</label>
+      <select id="f-origin" name="origin">
+        {% for opt in ['ALL', 'LOCAL', 'DATABRICKS'] %}
+          <option value="{{ opt }}" {% if filters.origin == opt %}selected{% endif %}>{{ opt | fmt_origin }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-group mb-0">
+      <label for="f-limit">Límite</label>
+      <input id="f-limit" type="number" name="limit" value="{{ filters.limit }}" min="1" max="200" />
+    </div>
+    <div class="btn-row">
+      <button class="btn" type="submit">Filtrar</button>
+      <a class="btn btn-secondary" href="/history">Limpiar</a>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>
+    <span>Catálogo de vuelos ({{ flights | length }} mostrados de {{ counts.total_flights }})</span>
+  </h2>
+  {% if flights %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Misión e inicio UTC</th>
+            <th>Estado y origen</th>
+            <th>MET y muestras</th>
+            <th>Altitud máx. y órbita</th>
+            <th>Max-Q, carga G y estrés</th>
+            <th>Anomalías</th>
+            <th>Administración</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in flights %}
+            <tr>
+              <td>
+                <strong>{{ f.name }}</strong><br />
+                <span class="mono text-muted text-xs">{{ f.mission_id }}</span><br />
+                <span class="text-muted text-xs">{{ f.started_at | fmt_ts }}</span>
+                {% if f.tags %}
+                  <div class="mt-xs"><span class="badge badge-muted">{{ f.tags }}</span></div>
+                {% endif %}
+              </td>
+              <td>
+                <span class="badge {% if f.status == 'RUNNING' %}badge-info{% elif f.status == 'COMPLETED' %}badge-success{% elif f.status == 'ARCHIVED' %}badge-muted{% else %}badge-warning{% endif %}">
+                  {{ f.status | fmt_status }}
+                </span>
+                <div class="mt-xs">
+                  <span class="badge {% if f.origin == 'DATABRICKS' %}badge-info{% else %}badge-muted{% endif %}">{{ f.origin | fmt_origin }}</span>
+                </div>
+              </td>
+              <td class="mono">
+                {{ "%.1f s"|format(f.duration_met_s) }}<br />
+                <span class="text-muted">{{ f.sample_count }} pts</span>
+              </td>
+              <td class="mono">
+                {{ "%.2f km"|format(f.max_altitude_asl_m / 1000.0) }}<br />
+                {% if f.reached_orbit %}
+                  <span class="badge badge-success">Órbita</span>
+                {% else %}
+                  <span class="badge badge-muted">Suborbital</span>
+                {% endif %}
+              </td>
+              <td class="mono">
+                {{ "%.2f kPa"|format(f.max_dynamic_pressure_pa / 1000.0) }}<br />
+                {{ "%.2f G"|format(f.max_g_force) }} · {{ "%.3f"|format(f.max_thermal_stress_index) }}
+              </td>
+              <td class="mono">
+                {% if f.anomaly_count > 0 %}
+                  <span class="badge badge-danger">{{ f.anomaly_count }} alertas</span>
+                {% else %}
+                  <span class="badge badge-success">0</span>
+                {% endif %}
+                {% if f.min_anomaly_score is not none %}
+                  <div class="text-muted text-xs">mín. {{ "%.4f"|format(f.min_anomaly_score) }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <div class="btn-row">
+                  <a class="btn btn-sm" href="/history/{{ f.mission_id }}">Reproducir / Editar</a>
+                  <a class="btn btn-sm btn-secondary" href="/history/{{ f.mission_id }}/export?fmt=csv">CSV</a>
+                  <a class="btn btn-sm btn-secondary" href="/history/{{ f.mission_id }}/export?fmt=json">JSON</a>
+                  {% if active_mission_id != f.mission_id %}
+                    <form method="post" action="/history/{{ f.mission_id }}/delete" class="inline-form" onsubmit="return confirm('¿Eliminar el vuelo {{ f.mission_id }} y su trayectoria 3D?');">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                      <button class="btn btn-sm btn-danger" type="submit">Borrar</button>
+                    </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">No hay vuelos que coincidan con los filtros seleccionados.</p>
+  {% endif %}
+</section>
+{% endblock %}

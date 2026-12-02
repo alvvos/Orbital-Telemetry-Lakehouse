@@ -49,6 +49,7 @@ class EngineeringState(BaseModel):
 
 class RawTelemetryEvent(BaseModel):
     """Contrato raíz emitido por el servicio de ingesta a telemetria.raw."""
+    mission_id: str = Field(..., min_length=1, description="Identificador único de misión generado en origen")
     timestamp: float
     mission_time: float = Field(..., ge=0.0, description="Tiempo transcurrido desde el lanzamiento MET (s)")
     vessel_status: str = Field(..., description="Estado (FLYING, ORBITING, SUB_ORBITAL, LANDED)")
